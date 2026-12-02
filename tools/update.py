@@ -664,6 +664,83 @@ def splits():
                     G[gid]["splits"] = spl; n += 1
         log(f"splits {lg}: {n} games")
 
+
+# ---------------------------------------------------------------- estimated public / sharp read from line movement
+SP_T = {"nfl": 1.0, "ncaaf": 1.5, "nba": 1.5, "ncaab": 1.5}
+TOT_T = {"nfl": 1.5, "ncaaf": 2.0, "nba": 2.5, "ncaab": 2.5, "nhl": 0.5, "soccer": 0.25, "mlb": 0.5}
+KEYS = {"nfl": (3, 7), "ncaaf": (3, 7)}
+
+def imp(ml):
+    return None if ml is None else (-ml / (-ml + 100) if ml < 0 else 100 / (ml + 100))
+
+def market_reads():
+    n = 0
+    for g in G.values():
+        if g.get("status") != "scheduled": continue
+        o = g.get("odds") or {}; op = o.get("open") or {}
+        if not o: continue
+        # hourly history for steam detection
+        hist = g.setdefault("oddsHist", [])
+        snap = [NOWS[:13], o.get("spread"), o.get("total"), o.get("mlH")]
+        if not hist or hist[-1][1:] != snap[1:]: hist.append(snap)
+        del hist[:-48]
+        lg = g.get("league"); H, A = g.get("home"), g.get("away")
+        out = {"src": "Estimated from line movement (open vs now) and betting-market patterns. No ticket counts.", "ts": NOWS}
+        # side market
+        side = None
+        if o.get("spread") is not None and op.get("spread") is not None and lg in SP_T:
+            cur, opn = o["spread"], op["spread"]; thr = SP_T[lg]
+            fav = "home" if cur < 0 or (cur == 0 and opn < 0) else "away"
+            mv = cur - opn  # negative = toward home
+            crossed = any(min(abs(cur), abs(opn)) < k <= max(abs(cur), abs(opn)) for k in KEYS.get(lg, ()))
+            to = "home" if mv < 0 else "away"
+            fmt = lambda v: f"{H} {v:+g}" if v else f"{H} pick'em"
+            side = {"mk": "spread", "pub": fav, "move": round(mv, 1), "from": opn, "to": cur}
+            if abs(mv) < thr and not crossed:
+                side.update(sharp=None, str=0, txt=f"The spread hasn't moved much since it opened ({fmt(opn)} → {fmt(cur)}). No sign of sharp money either way.")
+            elif to != fav:
+                st = 2 if abs(mv) >= 2 * thr or crossed else 1
+                side.update(sharp=to, str=st, txt=f"The line moved toward {H if to == 'home' else A} ({fmt(opn)} → {fmt(cur)}){' through a key number' if crossed else ''}, even though the favorite usually gets most of the bets. Books move against the popular side when big, respected bettors hit the other one, so this points to sharp money on {H if to == 'home' else A}.")
+            else:
+                side.update(sharp=None, str=0, txt=f"The line moved toward the favorite {H if fav == 'home' else A} ({fmt(opn)} → {fmt(cur)}), the side most bettors usually take. That could be public volume or sharps agreeing, so it isn't a clear sharp signal.")
+        elif mlok(o) and mlok(op):
+            ph, p0 = imp(o["mlH"]), imp(op["mlH"])
+            if ph is not None and p0 is not None:
+                fav = "home" if o["mlH"] < o["mlA"] else "away"
+                mv = ph - p0; to = "home" if mv > 0 else "away"
+                side = {"mk": "ml", "pub": fav, "move": round(mv * 100, 1), "from": op["mlH"], "to": o["mlH"]}
+                ml = lambda v: f"{v:+d}" if isinstance(v, int) else str(v)
+                if abs(mv) < 0.03:
+                    side.update(sharp=None, str=0, txt=f"The moneyline hasn't moved much since it opened ({H} {ml(op['mlH'])} → {ml(o['mlH'])}). No sign of sharp money either way.")
+                elif to != fav:
+                    side.update(sharp=to, str=2 if abs(mv) >= 0.06 else 1, txt=f"The price moved toward the underdog {H if to == 'home' else A} ({H} {ml(op['mlH'])} → {ml(o['mlH'])}, about {abs(mv)*100:.0f} pts of win chance), even though favorites usually draw most bets. That points to sharp money on {H if to == 'home' else A}.")
+                else:
+                    side.update(sharp=None, str=0, txt=f"The price moved toward the favorite {H if fav == 'home' else A} ({H} {ml(op['mlH'])} → {ml(o['mlH'])}), the side most bettors usually take. Not a clear sharp signal.")
+        if side:
+            # steam: a big move inside the last 3 hourly snapshots
+            if len(hist) >= 2 and side.get("sharp"):
+                k = 1 if side["mk"] == "spread" else 3
+                recent = [h[k] for h in hist[-4:] if h[k] is not None]
+                if len(recent) >= 2:
+                    jump = (recent[-1] - recent[0]) if side["mk"] == "spread" else (imp(recent[-1]) - imp(recent[0])) * 100
+                    thr = SP_T.get(lg, 3)
+                    if abs(jump) >= thr: side["txt"] += " Most of the move came in the last few hours (a \"steam\" move)."; side["str"] = 2
+            out["side"] = side
+        # totals
+        if o.get("total") is not None and op.get("total") is not None:
+            cur, opn = o["total"], op["total"]; mv = cur - opn; thr = TOT_T.get(lg, 1.0)
+            t = {"pub": "over", "move": round(mv, 2), "from": opn, "to": cur}
+            if abs(mv) < thr: t.update(sharp=None, str=0, txt=f"The total hasn't moved much ({opn} → {cur}). No sharp signal.")
+            elif mv < 0: t.update(sharp="under", str=2 if abs(mv) >= 2 * thr else 1, txt=f"The total dropped from {opn} to {cur} even though most bettors like overs. That points to sharp money on the under.")
+            else: t.update(sharp=None, str=0, txt=f"The total rose from {opn} to {cur}, toward the over that most bettors already like. Not a clear sharp signal.")
+            out["total"] = t
+        if "side" in out or "total" in out:
+            g["mread"] = out; n += 1
+    log(f"market reads: {n} games")
+
+def mlok(o):
+    return o.get("mlH") is not None and o.get("mlA") is not None
+
 # ---------------------------------------------------------------- main
 def main():
     t0 = time.time()
@@ -682,6 +759,8 @@ def main():
     if time.time() - t0 < 14 * 60:
         try: rotate_details()
         except Exception as e: log("STEP FAILED details", repr(e))
+    try: market_reads()
+    except Exception as e: log("STEP FAILED market reads", repr(e))
     try: merge_packs()
     except Exception as e: log("STEP FAILED packs", repr(e))
     try: prune()
