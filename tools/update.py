@@ -627,18 +627,18 @@ AN = {"nfl": "nfl", "ncaaf": "ncaaf", "nba": "nba", "ncaab": "ncaab", "nhl": "nh
 def splits():
     for lg, sp in AN.items():
         if not touched.get(lg): continue
+        if lg not in IDX: IDX[lg] = build_index(lg)
         n = 0
-        for off in (0, 1, 2):
+        for off in (0, 1, 2, 3):
             d = (NOW - timedelta(hours=5) + timedelta(days=off)).strftime("%Y%m%d")
-            data = get(f"https://api.actionnetwork.com/web/v1/scoreboard/{sp}?period=game&bookIds=15,30,68,69&date={d}", tries=1)
-            if not data: break
+            data = get(f"https://api.actionnetwork.com/web/v2/scoreboard/publicbetting/{sp}?bookIds=15,30&date={d}", tries=1)
+            if not data: continue
             for gm in data.get("games") or []:
                 tm = {t.get("id"): t for t in gm.get("teams") or []}
                 ht, at = tm.get(gm.get("home_team_id")), tm.get(gm.get("away_team_id"))
                 if not ht or not at: continue
-                if lg not in IDX: IDX[lg] = build_index(lg)
                 def ab(t):
-                    for k in (t.get("full_name"), t.get("display_name"), t.get("location") and t.get("location") + " " + (t.get("display_name") or "")):
+                    for k in (t.get("full_name"), t.get("location") and t.get("location") + " " + (t.get("display_name") or ""), t.get("display_name")):
                         if k and norm(k) in IDX[lg]: return IDX[lg][norm(k)]
                     a = (t.get("abbr") or "").upper(); a = ALIAS.get(lg, {}).get(a, a)
                     return a if f"{lg}-{a}" in T else None
@@ -649,21 +649,26 @@ def splits():
                 if not gid:
                     gid = next((k for k, g in G.items() if g.get("league") == lg and g.get("home") == h and g.get("away") == a and abs(((parse_iso(g.get("start")) or NOW) - st).total_seconds()) < 36 * 3600), None)
                 if not gid or gid not in G or G[gid].get("status") != "scheduled": continue
-                best = None
-                for o in gm.get("odds") or []:
-                    if o.get("spread_home_public") is not None or o.get("ml_home_public") is not None or o.get("total_over_public") is not None:
-                        best = o; break
-                if not best: continue
+                mk = ((gm.get("markets") or {}).get("15") or {}).get("event") or {}
+                def pct(market, side, kind):
+                    for o in mk.get(market) or []:
+                        if o.get("side") == side:
+                            v = ((o.get("bet_info") or {}).get(kind) or {}).get("percent")
+                            if v: return round(float(v))
+                    return None
                 spl = {}
-                for k, f in (("betsH", "spread_home_public"), ("handleH", "spread_home_money"), ("mlBetsH", "ml_home_public"),
-                             ("mlHandleH", "ml_home_money"), ("betsO", "total_over_public"), ("handleO", "total_over_money")):
-                    v = best.get(f)
-                    if v is not None: spl[k] = round(float(v))
+                for k, m, sd, kind in (("betsH", "spread", "home", "tickets"), ("handleH", "spread", "home", "money"),
+                                       ("mlBetsH", "moneyline", "home", "tickets"), ("mlHandleH", "moneyline", "home", "money"),
+                                       ("betsO", "total", "over", "tickets"), ("handleO", "total", "over", "money")):
+                    v = pct(m, sd, kind)
+                    if v is not None: spl[k] = v
+                if lg in ("nhl", "soccer", "mlb") and "betsH" not in spl and "mlBetsH" in spl:
+                    spl["betsH"] = spl["mlBetsH"]
+                    if "mlHandleH" in spl: spl["handleH"] = spl["mlHandleH"]
                 if spl:
-                    spl["source"] = "Action Network public betting %"; spl["ts"] = NOWS
+                    spl["source"] = "Action Network public betting (consensus)"; spl["ts"] = NOWS
                     G[gid]["splits"] = spl; n += 1
         log(f"splits {lg}: {n} games")
-
 
 # ---------------------------------------------------------------- estimated public / sharp read from line movement
 SP_T = {"nfl": 1.0, "ncaaf": 1.5, "nba": 1.5, "ncaab": 1.5}
