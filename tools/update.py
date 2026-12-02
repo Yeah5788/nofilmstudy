@@ -129,9 +129,10 @@ IDX = {}
 ALIAS = {"nba": {"GS": "GSW", "NO": "NOP", "SA": "SAS", "NY": "NYK", "UTAH": "UTA", "WSH": "WAS"},
          "nfl": {"WSH": "WAS"}, "nhl": {"UTAH": "UTA"}}
 
-def team_ab(lg, tm, color_ok=True):
+def team_ab(lg, tm, color_ok=True, create=True):
     """Map an ESPN team object to the app abbreviation; create the team doc if new."""
     if not tm: return None
+    if (tm.get("abbreviation") or "").upper() in ("TBD", "TBA") or (tm.get("displayName") or "").upper() in ("TBD", "TBA", "TO BE DETERMINED"): return None
     eid = str(tm.get("id") or "")
     mkey = lg + ":" + eid
     if eid and mkey in EMAP["map"]: return EMAP["map"][mkey]
@@ -145,6 +146,8 @@ def team_ab(lg, tm, color_ok=True):
     if not ab and eab:
         cand = ALIAS.get(lg, {}).get(eab, eab)
         if f"{lg}-{cand}" in T or cand in APPT.get(lg, {}): ab = cand
+    if not ab and not create:
+        return None
     if not ab:
         ab = re.sub(r"[^A-Z0-9]", "", eab) or re.sub(r"[^A-Z]", "", (tm.get("displayName") or "X").upper())[:6]
         if f"{lg}-{ab}" in T and norm(T[f"{lg}-{ab}"].get("name")) != norm(tm.get("displayName")):
@@ -343,7 +346,7 @@ def scoreboards():
     for lg, srcs in LEAGUES.items():
         for path, q, title, pack in srcs:
             SPATH[lg] = SPATH.get(lg) or path
-            if lg == "soccer" or lg == "ufc":
+            if lg == "ufc":
                 # soccer/ufc: one ranged call
                 rng = days[0] + "-" + days[-1]
                 data = get(f"{SITE}{path}/scoreboard?dates={rng}&limit=300" + ("&" + q if q else ""))
@@ -474,11 +477,12 @@ def do_wp(gid):
 # ---------------------------------------------------------------- league injury reports
 def injuries():
     for lg, path in INJ_LEAGUES.items():
+        if not touched.get(lg): continue
         data = get(f"{SITE}{path}/injuries")
         if not data: continue
         n = 0
         for tm in data.get("injuries") or []:
-            ab = team_ab(lg, {"id": tm.get("id"), "displayName": tm.get("displayName")})
+            ab = team_ab(lg, {"id": tm.get("id"), "displayName": tm.get("displayName")}, create=False)
             if not ab: continue
             lst = []
             for i in tm.get("injuries") or []:
