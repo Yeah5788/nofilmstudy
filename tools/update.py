@@ -132,7 +132,7 @@ ALIAS = {"nba": {"GS": "GSW", "NO": "NOP", "SA": "SAS", "NY": "NYK", "UTAH": "UT
 def team_ab(lg, tm, color_ok=True, create=True):
     """Map an ESPN team object to the app abbreviation; create the team doc if new."""
     if not tm: return None
-    if (tm.get("abbreviation") or "").upper() in ("TBD", "TBA") or (tm.get("displayName") or "").upper() in ("TBD", "TBA", "TO BE DETERMINED"): return None
+    if (tm.get("abbreviation") or "").upper() in ("TBD", "TBA") or (tm.get("displayName") or "").upper().startswith(("TBD", "TBA", "TO BE DETERMINED")): return None
     eid = str(tm.get("id") or "")
     mkey = lg + ":" + eid
     if eid and mkey in EMAP["map"]: return EMAP["map"][mkey]
