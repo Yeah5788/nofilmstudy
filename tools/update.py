@@ -35,7 +35,7 @@ def get(url, tries=2):
     log("  ! fetch failed", url[:140], type(err).__name__, str(err)[:80])
     return None
 
-SITE = "https://site.api.espn.com/apis/site/v2/sports/"
+SITE = "https://site.web.api.espn.com/apis/site/v2/sports/"
 # app league -> list of (espn path, extra query, competition title, season pack)
 LEAGUES = {
     "nfl":    [("football/nfl", "", None, "nfl")],
@@ -559,7 +559,7 @@ def rotate_details(per_league=8):
 # ---------------------------------------------------------------- standings
 def standings():
     for lg, path in (("nfl", "football/nfl"), ("nba", "basketball/nba"), ("nhl", "hockey/nhl")):
-        data = get(f"https://site.api.espn.com/apis/v2/sports/{path}/standings")
+        data = get(f"https://site.web.api.espn.com/apis/v2/sports/{path}/standings")
         if not data: continue
         rows = []
         def walk(node, conf=None):
